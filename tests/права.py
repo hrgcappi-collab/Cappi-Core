@@ -4,7 +4,7 @@
 кнопку. Ни одно денежное действие не должно пройти.
 """
 import sys, time; sys.path.insert(0,'.')
-import bot, access, cappi, jamshut, stoplist, kpi, promo, cost
+import bot, access, cappi, jamshut, stoplist, kpi, promo, cost, настройки
 from datetime import date, timedelta
 
 ответы=[]; bot.say=lambda c,t,**k: ответы.append(t); bot.tg=lambda m,**k:{"ok":True,"result":{}}
@@ -25,7 +25,10 @@ for модуль, атрибут in ((cappi.Syrve,"set_price"),(cappi.Syrve,"set
                         (jamshut,"погода_включить"),(jamshut,"погода_выключить"),
                         (stoplist,"снять"),(stoplist,"поставить"),
                         (access,"добавить"),(access,"сменить_роль"),(access,"убрать"),
-                        (promo,"добавить_спец"),(promo,"убрать_спец")):
+                        (promo,"добавить_спец"),(promo,"убрать_спец"),
+                        # Дублирование тревоги в чат смены — настройка общая:
+                        # нажатие одного человека меняет то, что читают все.
+                        (настройки,"переключить_чат")):
     setattr(модуль, атрибут, запрет(f"{getattr(модуль,'__name__',модуль.__name__ if hasattr(модуль,'__name__') else модуль)}.{атрибут}"))
 _корр=kpi.корректировки
 kpi.корректировки=lambda *a, **k: (ПРОВАЛ.append("kpi.корректировки") or (_ for _ in ()).throw(AssertionError("ЗАПИСЬ"))) if len(a)>1 else _корр(*a, **k)
@@ -44,7 +47,7 @@ bot._confirm.update({
 КНОПКИ=["go:T1","gl:T2","gv:T1","gj:T2","ld:T2","dt:T1","бк:T3","тк:T4","нц:T5",
         "zy:17:30","zk:17","zo:17","нгв:on","нгв:off",
         "sr:zzz","sa:zzz","sy:zzz","sn:zzz","sx:03275",
-        "ar:1:админ","ax:1","ag:1:админ","bs:x:починен"]
+        "ar:1:админ","ax:1","ag:1:админ","bs:x:починен","нч:оплаты"]
 прошло=0
 for d in КНОПКИ:
     ответы.clear()
