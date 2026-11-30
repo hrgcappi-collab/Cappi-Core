@@ -18,7 +18,7 @@ Core знает адрес Джамшута и его токен, ходит к 
 точка соприкосновения — HTTP с токеном.
 """
 import json
-from datetime import date, datetime, timedelta
+from datetime import date, timedelta
 
 import cappi
 
@@ -50,6 +50,36 @@ def настроен():
 
 def можно_управлять():
     return bool(cappi.cfg().get("JAMSHUT_WRITE_TOKEN"))
+
+
+def можно_писать():
+    """Умеем ли просить Джамшута написать в чат администраторов."""
+    return настроен() and bool(cappi.cfg().get("JAMSHUT_SAY_TOKEN"))
+
+
+def сказать(текст):
+    """Строку — в чат администраторов, от имени Джамшута.
+
+    Показатели считает Core, но в чате смены уже живёт Джамшут, и второго
+    бота туда решили не добавлять. Ключ у этой ручки свой: он умеет
+    ровно одно — написать в тот чат. Ключ на запись закрывает зоны и
+    стоит денег, а ключ на чтение видит больше людей; право написать
+    сообщение не равно ни тому, ни другому.
+
+    Чат Джамшут берёт из своих настроек, а не из запроса, — то есть
+    ключом нельзя написать куда-то ещё.
+    """
+    адрес, _ = _база()
+    токен = cappi.cfg().get("JAMSHUT_SAY_TOKEN")
+    if not (адрес and токен):
+        raise НетУправления("Джамшуту не задан ключ на сообщения")
+    try:
+        return cappi._post(адрес + "/say", {"text": текст},
+                           {"Authorization": f"Bearer {токен}"}, timeout=40)
+    except RuntimeError as e:
+        if "404" in str(e) or "405" in str(e):
+            raise НетУправления("У Джамшута нет ручки /say")
+        raise
 
 
 def _get(path, timeout=30):
@@ -202,15 +232,6 @@ def погода_включить(минут_доплаты, кто):
 
 def погода_выключить(кто):
     return _post("/weather/off", {"actor": кто, "source": "core"})
-
-
-def время_доставки():
-    return _get("/delivery/time")
-
-
-def время_доставки_задать(плюс_минут, кто):
-    return _post("/delivery/time", {"extra_min": плюс_минут, "actor": кто,
-                                    "source": "core"})
 
 
 def умеет(путь):
