@@ -3450,8 +3450,9 @@ def cmd_live(chat):
 def cmd_cancels(chat, day=None):
     day = day or date.today()
     with cappi.Syrve() as s:
-        от = report.cancels(s, day)
+        причины = report._причины_отмен(s, day)
         уд = report.removals(s, day)
+    от, переносы = report.cancels(s, day, причины), report.transfers(s, day, причины)
     m = report.money
     строки = шапка("❌", "отмены", day)
     if от:
@@ -3461,6 +3462,9 @@ def cmd_cancels(chat, day=None):
                                 for п, n in sorted(от.items(), key=lambda x: -x[1])])
     else:
         строки.append("🟢 отмен нет")
+    # Перенос на другой филиал — не отмена: заказ живёт дальше у соседа.
+    if переносы:
+        строки.append(f"↪ перенесено на другой филиал · {переносы}")
     if уд:
         всего = sum(v["штук"] for v in уд.values())
         зак = sum(v.get("заказов", 0) for v in уд.values())
