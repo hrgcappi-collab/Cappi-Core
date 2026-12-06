@@ -578,12 +578,21 @@ def _рабочий_день():
     return date.today() - timedelta(days=1) if datetime.now().hour < 10 else date.today()
 
 
-def cmd_report(chat, day=None, live=True):
+def cmd_report(chat, day=None, live=True, коротко=False):
+    """Отчёт дня. Под ним две кнопки — полный и короткий (06.12.2026):
+    короткий читают с телефона на ходу, полный — когда разбираются.
+    Кнопки периода сохраняют выбранную форму."""
     _печатает(chat)
     day = day or date.today()
     н = настройки.мои(chat)
-    say(chat, report.render(report.collect(day), live=live, блоки=н["блоки"], точка=н["точка"]),
-        inline=_период("отч", day))
+    код = "отк" if коротко else "отч"
+    форма = [[{"text": ("• " if not коротко else "") + "📋 полный",
+               "callback_data": f"пр:отч:{day.isoformat()}"},
+              {"text": ("• " if коротко else "") + "⚡ короткий",
+               "callback_data": f"пр:отк:{day.isoformat()}"}]]
+    say(chat, report.render(report.collect(day), live=live, блоки=н["блоки"], точка=н["точка"],
+                            коротко=коротко),
+        inline=форма + _период(код, day))
 
 
 НЕДЕЛЯ_ПЕРИОДЫ = {"тек": "эта неделя", "прош": "прошлая неделя"}
@@ -5445,6 +5454,7 @@ def цена_новому(chat, c, who):
 # 64 байта, и кириллица там весит по два.
 ЭКРАНЫ_ДНЯ.update({
     "отч": lambda chat, d: cmd_report(chat, d, live=(d == date.today())),
+    "отк": lambda chat, d: cmd_report(chat, d, live=(d == date.today()), коротко=True),
     "отм": cmd_cancels, "спис": cmd_deletions, "акц": cmd_promo,
     "жал": cmd_complaints, "зон": cmd_zones, "нег": cmd_негода,
     "прод": cmd_продано,
