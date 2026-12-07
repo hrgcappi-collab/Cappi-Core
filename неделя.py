@@ -72,21 +72,15 @@ def _служебных(s, с, по):
     однажды начнут считать блюда по-разному, и никто не поймёт, какое из
     двух чисел правильное.
     """
-    фильтры = []
-    if report.СЛУЖЕБНЫЕ_ШТУКИ:
-        фильтры.append({"DishCode": {"filterType": "IncludeValues",
-                                     "values": sorted(report.СЛУЖЕБНЫЕ_ШТУКИ)}})
-    if report.СЛУЖЕБНЫЕ_КАТЕГОРИИ:
-        фильтры.append({"DishCategory": {"filterType": "IncludeValues",
-                                         "values": sorted(report.СЛУЖЕБНЫЕ_КАТЕГОРИИ)}})
+    отбор = {**report.НЕ_УДАЛЁННЫЕ, **report.ЕДА}
+    поля = ["DishAmountInt", "DishSumInt"]
     по_точкам, всего = {}, 0
-    for ф in фильтры:
-        отбор = {**report.НЕ_УДАЛЁННЫЕ, **ф}
-        for r in _олап(s, с, по, ["RestaurantSection"], ["DishAmountInt"], отбор):
-            т = _точка(r.get("RestaurantSection"))
-            if т:
-                по_точкам[т] = по_точкам.get(т, 0) + (r.get("DishAmountInt") or 0)
-        for r in _олап(s, с, по, [], ["DishAmountInt"], отбор):
+    for r in _олап(s, с, по, ["RestaurantSection"] + report.ПОЛЯ_НЕ_БЛЮД, поля, отбор):
+        т = _точка(r.get("RestaurantSection"))
+        if т and report.не_блюдо(r):
+            по_точкам[т] = по_точкам.get(т, 0) + (r.get("DishAmountInt") or 0)
+    for r in _олап(s, с, по, report.ПОЛЯ_НЕ_БЛЮД, поля, отбор):
+        if report.не_блюдо(r):
             всего += r.get("DishAmountInt") or 0
     return по_точкам, всего
 

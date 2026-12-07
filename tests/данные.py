@@ -37,17 +37,13 @@ for день in ДАТЫ:
         бл=олап(s,[], ["DishAmountInt"], день,
                 {**report.НЕ_УДАЛЁННЫЕ, **report.ЕДА})
         эт_блюд=(бл[0].get("DishAmountInt") if бл else 0) or 0
-        для_вычета=[({"DishCode":{"filterType":"IncludeValues",
-                                  "values":sorted(report.СЛУЖЕБНЫЕ_ШТУКИ)}}
-                     if report.СЛУЖЕБНЫЕ_ШТУКИ else None),
-                    ({"DishCategory":{"filterType":"IncludeValues",
-                                      "values":sorted(report.СЛУЖЕБНЫЕ_КАТЕГОРИИ)}}
-                     if report.СЛУЖЕБНЫЕ_КАТЕГОРИИ else None)]
-        for _ф in для_вычета:
-            if not _ф:
-                continue
-            _r=олап(s,[], ["DishAmountInt"], день, {**report.НЕ_УДАЛЁННЫЕ, **_ф})
-            эт_блюд-=(_r[0].get("DishAmountInt") if _r else 0) or 0
+        # Подарки с нулевой ценой в меню (конверт, листівка) — тоже не блюда.
+        for _r in олап(s,["DishCode","DishCategory"], ["DishAmountInt","DishSumInt"],
+                       день, {**report.НЕ_УДАЛЁННЫЕ, **report.ЕДА}):
+            if (_r.get("DishCode") in report.СЛУЖЕБНЫЕ_ШТУКИ
+                    or _r.get("DishCategory") in report.СЛУЖЕБНЫЕ_КАТЕГОРИИ
+                    or (_r.get("DishSumInt") or 0) == 0):
+                эт_блюд-=_r.get("DishAmountInt") or 0
         эт_выручка=report.выручка_пиу(s, день, день)["всего"]
         # Время считаем из отметок каждого заказа, своей арифметикой.
         #
