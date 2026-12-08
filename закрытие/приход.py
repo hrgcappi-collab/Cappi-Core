@@ -1,14 +1,15 @@
 """Входящие цены: месяц против базового месяца. Только чтение.
 
-    python3 закрытие/приход.py 2026-10 [--база 2026-09] [--папка ПУТЬ]
+    python3 закрытие/приход.py 2026-10 [--против 2026-09] [--папка ПУТЬ]
 
-База по умолчанию — предыдущий месяц; `--база 2025-10` даст год к году.
+База по умолчанию — предыдущий месяц; `--против 2025-10` даст год к году
+(`--база` — то же самое, старое имя флага).
 Выгрузка накладных включительно по `to`, поэтому просим последний день
-месяца, а не первое число следующего (см. закрытие/README.md).
+куска, а не первое число следующего (см. закрытие/README.md).
 """
-import sys, os, csv
+import sys, os, csv, time, http.client
 import xml.etree.ElementTree as ET
-from datetime import date
+from datetime import date, timedelta
 from calendar import monthrange
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -27,13 +28,45 @@ def предыдущий(подпись):
     return f"{п.year}-{п.month:02d}"
 
 
+def с_повтором(запрос, попыток=4):
+    """Чтение с повтором: номенклатура — три мегабайта, и 08.12.2026 её
+    ответ обрывался на середине (IncompleteRead). Скрипт только читает,
+    повторить безопасно."""
+    for попытка in range(1, попыток + 1):
+        try:
+            return запрос()
+        except (http.client.IncompleteRead, ConnectionError, TimeoutError) as e:
+            if попытка == попыток:
+                raise
+            print(f"  … ответ оборвался ({type(e).__name__}), повтор {попытка}")
+            time.sleep(3 * попытка)
+
+
+def недели(первый, последний):
+    """Месяц кусками по семь дней, границы включительно."""
+    д = первый
+    while д <= последний:
+        к = min(д + timedelta(days=6), последний)
+        yield д, к
+        д = к + timedelta(days=1)
+
+
+def документы(s, первый, последний):
+    """Приходные накладные по неделям. Месяц одним запросом — это около
+    мегабайта XML, и 08.12.2026 ответ за ноябрь трижды подряд обрывался на
+    середине (IncompleteRead), а неделя — 250 КБ — приходит целиком."""
+    for с, по in недели(первый, последний):
+        r = с_повтором(lambda: cappi._get(
+            f"{s.host}/resto/api/documents/export/incomingInvoice"
+            f"?key={s.key}&from={с.isoformat()}&to={по.isoformat()}",
+            timeout=240))
+        yield from ET.fromstring(r).findall("document")
+
+
 def позиции(s, первый, последний):
     """Строки приходных накладных за месяц. Удалённые и допрасходы — мимо."""
-    r = cappi._get(f"{s.host}/resto/api/documents/export/incomingInvoice"
-                   f"?key={s.key}&from={первый.isoformat()}"
-                   f"&to={последний.isoformat()}", timeout=240)
     out = []
-    for d in ET.fromstring(r).findall("document"):
+    for d in документы(s, первый, последний):
         if (d.findtext("status") or "").upper() == "DELETED":
             continue
         for it in d.find("items") or []:
@@ -50,6 +83,23 @@ def позиции(s, первый, последний):
                 continue
             out.append({"код": (it.findtext("productArticle") or "").strip(),
                         "товар": it.findtext("product"), "кол": кол, "сум": сум})
+    return out
+
+
+def названия(s, ids):
+    """Названия только нужных товаров — пачками по id. Вся номенклатура —
+    три с половиной мегабайта, и 08.12.2026 она восемь раз подряд
+    обрывалась на середине ответа; пачка из сорока id — четыре килобайта."""
+    import json
+    ids, out = list(ids), {}
+    for i in range(0, len(ids), 40):
+        хвост = "&".join(f"ids={x}" for x in ids[i:i + 40])
+        сырое = с_повтором(lambda: cappi._get(
+            f"{s.host}/resto/api/v2/entities/products/list?key={s.key}&{хвост}",
+            timeout=120))
+        for p in json.loads(сырое):
+            if isinstance(p, dict) and "id" in p:
+                out[p["id"]] = (p.get("name") or "").strip()
     return out
 
 
@@ -72,7 +122,7 @@ def main(аргументы):
     хвост = аргументы[1:]
     while хвост:
         флаг = хвост.pop(0)
-        if флаг == "--база" and хвост:
+        if флаг in ("--против", "--база") and хвост:
             база = хвост.pop(0)
         elif флаг == "--папка" and хвост:
             папка = os.path.expanduser(хвост.pop(0))
@@ -85,8 +135,6 @@ def main(аргументы):
     print(f"csv → {папка}\n")
 
     with cappi.Syrve() as s:
-        имена = {p["id"]: (p.get("name") or "").strip()
-                 for p in s.products() if isinstance(p, dict) and "id" in p}
         своды = {}
         for подп in (база, подпись):
             строки = позиции(s, *месяц(подп))
@@ -94,6 +142,7 @@ def main(аргументы):
             print(f"  {подп}: {len(строки)} строк накладных, "
                   f"{len(своды[подп])} товаров, "
                   f"{sum(v['сум'] for v in своды[подп].values()):,.0f} ₴")
+        имена = названия(s, своды[подпись])
 
     б, э = своды[база], своды[подпись]
     итог = []
