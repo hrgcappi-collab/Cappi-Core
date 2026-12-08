@@ -25,7 +25,7 @@ Syrve такой заказ приходит с типом оплаты «Бан
 Выручку по-прежнему считаем по ПиУ (см. CLAUDE.md). Здесь — только
 проверка, что онлайн-деньги и заказы сходятся по каждому чеку.
 """
-import json, os, sys
+import json, os, sys, time
 from datetime import date, datetime, timedelta, timezone
 
 import cappi
@@ -129,16 +129,24 @@ def _кусок(c, H, от, до):
     """Доставки за [от, до]. На сутки целиком Cloud отвечает
     TOO_MANY_DATA_REQUESTED, поэтому при отказе делим интервал пополам."""
     f = "%Y-%m-%d %H:%M:%S.000"
-    try:
-        r = cappi._post(f"{c['SYRVE_CLOUD_URL']}/api/1/deliveries/by_delivery_date_and_status",
-                        {"organizationIds": [c["SYRVE_ORG_ID"]],
-                         "deliveryDateFrom": от.strftime(f),
-                         "deliveryDateTo": до.strftime(f)}, H, timeout=120)
-    except RuntimeError as e:
-        if "TOO_MANY_DATA" in str(e) and до - от > timedelta(hours=1):
-            середина = от + (до - от) / 2
-            return _кусок(c, H, от, середина) + _кусок(c, H, середина + timedelta(seconds=1), до)
-        raise
+    for попытка in range(4):
+        try:
+            r = cappi._post(f"{c['SYRVE_CLOUD_URL']}/api/1/deliveries/by_delivery_date_and_status",
+                            {"organizationIds": [c["SYRVE_ORG_ID"]],
+                             "deliveryDateFrom": от.strftime(f),
+                             "deliveryDateTo": до.strftime(f)}, H, timeout=120)
+            break
+        except RuntimeError as e:
+            if "TOO_MANY_DATA" in str(e) and до - от > timedelta(hours=1):
+                середина = от + (до - от) / 2
+                return _кусок(c, H, от, середина) + _кусок(c, H, середина + timedelta(seconds=1), до)
+            # TOO_MANY_REQUESTS: частота запросов ограничена окном. Повтор
+            # через секунду (как в cappi._post) в окно не попадает — 08.12
+            # пересверка шести дней разом упала на этом. Ждём подольше.
+            if "TOO_MANY_REQUESTS" in str(e) and попытка < 3:
+                time.sleep(20 * (попытка + 1))
+                continue
+            raise
     return [o for org in cappi.форма(r, dict, "Syrve Cloud").get("ordersByOrganizations") or []
             for o in org.get("orders") or [] if isinstance(o, dict)]
 
@@ -162,7 +170,16 @@ def заказы(с, по, далеко_дней=0):
         сырые += _кусок(c, H, d, d + timedelta(hours=12) - timedelta(seconds=1))
         d += timedelta(hours=12)
     if далеко_дней:
-        сырые += _кусок(c, H, конец, конец + timedelta(days=далеко_дней) - timedelta(seconds=1))
+        # Дальнее окно — только будущее: там заказов единицы. Дни между
+        # концом ближнего окна и сегодня — обычные, полные заказов, их
+        # спрашиваем по 12 часов, как ближние (так бывает при пересверке
+        # старого дня).
+        сегодня = datetime.combine(date.today(), datetime.min.time())
+        while d < сегодня:
+            сырые += _кусок(c, H, d, d + timedelta(hours=12) - timedelta(seconds=1))
+            d += timedelta(hours=12)
+        сырые += _кусок(c, H, max(d, конец),
+                        конец + timedelta(days=далеко_дней) - timedelta(seconds=1))
     out, были = [], set()
     for o in сырые:
         z = o.get("order") or {}
@@ -821,7 +838,15 @@ def досохранить(вчера=None):
     for i in range(ХРАНИТ_ДНЕЙ - 2, -1, -1):
         д = вчера - timedelta(days=i)
         if not os.path.exists(_файл(д)) or _устарел(д):
-            новые[д] = сверить(д)
+            # Один упавший день не должен останавливать остальные: он
+            # пересверится при следующем вызове. Но если не сохранён даже
+            # вчерашний — об этом должен узнать вызвавший.
+            try:
+                новые[д] = сверить(д)
+            except Exception:
+                if д == вчера:
+                    raise
+                continue
             сохранить_день(д, новые[д])
     # Дни, которые Cloud уже забыл, пересверить нельзя — но отмены в них
     # можно найти в OLAP. Дополняем такие дни, сохранённые по старым правилам.
