@@ -19,7 +19,11 @@
 
 Переписка чата не отдаётся.
 
-## Джарвис: `/api/v1`
+## Джарвис: `http://cappi-core:8787/api/v1`
+
+Пока доступен только на сервере бота. Cappi Hub подключается через docker-сеть `deploy_default`. Для доступа из интернета админ сервера добавляет в nginx для `api.cappi.ua`:
+
+    location /core/api/ { proxy_pass http://127.0.0.1:8787/api/; proxy_read_timeout 120s; }
 
 Период — `from` и `to` включительно, до 92 дней. День — `date`.
 
