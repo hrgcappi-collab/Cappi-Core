@@ -206,6 +206,12 @@ class _Handler(BaseHTTPRequestHandler):
         # Отправителю нужен способ убедиться, что приёмник жив.
         if self.path in ("/health", "/webhook/zones/health"):
             return self._ответ(200, {"ok": True, "service": "cappi-core"})
+        # API только на чтение — тем же портом. Импорт здесь: апи тянет
+        # отчёты, а приёмнику событий они не нужны.
+        if self.path == "/api/v1" or self.path.startswith(("/api/v1/", "/api/v1?")):
+            import апи
+            return self._ответ(*апи.ответить(self.path,
+                                             self.headers.get("Authorization", "")))
         self._ответ(404, {"error": "not found"})
 
     def do_POST(self):
