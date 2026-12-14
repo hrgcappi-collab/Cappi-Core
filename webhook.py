@@ -221,6 +221,8 @@ class _Handler(BaseHTTPRequestHandler):
         self._ответ(404, {"error": "not found"})
 
     def do_POST(self):
+        if self.path.rstrip("/") == "/mailings/v1/card":
+            return self._карточка_рассылки()
         if self.path.rstrip("/") != "/webhook/zones":
             return self._ответ(404, {"error": "not found"})
 
@@ -255,6 +257,25 @@ class _Handler(BaseHTTPRequestHandler):
                     уведомить(payload)
                 except Exception:
                     pass
+
+    def _карточка_рассылки(self):
+        """Сервис рассылок просит показать карточку с кнопками
+        (рассылки_кнопки.py). Ключ — MAILINGS_JARVIS_KEY."""
+        import рассылки_кнопки
+        if not рассылки_кнопки.свой(self.headers.get("Authorization")):
+            return self._ответ(401, {"error": "bad token"})
+        try:
+            тело = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
+        except Exception as e:
+            return self._ответ(400, {"error": f"bad json: {e}"})
+        try:
+            import bot
+            ушло = рассылки_кнопки.показать(тело, bot.say)
+        except ValueError as e:
+            return self._ответ(400, {"error": str(e)[:200]})
+        except Exception as e:
+            return self._ответ(500, {"error": str(e)[:200]})
+        return self._ответ(200, {"ok": True, "ушло": ушло})
 
     def log_message(self, *a):
         pass          # свой лог не нужен, события и так пишутся в файл
