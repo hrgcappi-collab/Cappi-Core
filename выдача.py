@@ -5,6 +5,9 @@
     GET /segment/v1/                                      что можно спросить
     GET /segment/v1/guests?orders=4&days=14-42            гости без номеров
     GET /segment/v1/guests?orders=4&days=14-42&phones=1   с номерами
+    GET /segment/v1/passports?orders=4&days=14-42[&phones=1]
+                                     паспорта для личного оффера (паспорт.py),
+                                     без сотрудников Syrve
     Authorization: Bearer <ключ сегмента>
 
 Почему отдельно от API на чтение (апи.py). Там правило: телефоны наружу не
@@ -119,6 +122,22 @@ def гости(п, кто):
             "бонусы_не_узнали": не_ответили, "номера": с_номерами, "гости": список}
 
 
+def паспорта(п, кто):
+    import паспорт
+    а, с_номерами = условие(п)
+    пары, всего, сотрудников = паспорт.собрать(а)
+    список = []
+    for т, пс in пары:
+        г = {"гость": сегмент.псевдоним(т), **пс}
+        if с_номерами:
+            г["телефон"] = "+" + т
+        список.append(г)
+    _в_журнал(кто, {**п, "_что": "passports"}, len(список), с_номерами)
+    return {"условие": {к: v for к, v in п.items() if к != "phones"},
+            "всего_гостей": всего, "подходит": len(список),
+            "сотрудников_убрано": сотрудников, "номера": с_номерами, "гости": список}
+
+
 def _в_журнал(кто, п, сколько, с_номерами):
     строка = json.dumps({"когда": dt.datetime.now().isoformat(timespec="seconds"),
                          "кто": кто, "условие": {к: v for к, v in п.items() if к != "phones"},
@@ -166,8 +185,8 @@ def ответить(адрес, заголовок):
     что = u.path[len(ПРИСТАВКА):].strip("/")
     if not что:
         return 200, каталог()
-    if что != "guests":
-        return 404, {"error": f"нет такой ручки: {что[:40]}", "есть": ["guests"]}
+    if что not in ("guests", "passports"):
+        return 404, {"error": f"нет такой ручки: {что[:40]}", "есть": ["guests", "passports"]}
     пары = urllib.parse.parse_qsl(u.query)
     п = dict(пары)
     if len(п) != len(пары):
@@ -175,7 +194,7 @@ def ответить(адрес, заголовок):
     if not апи._место.acquire(timeout=20):
         return 503, {"error": "занят другим запросом, повтори через полминуты"}
     try:
-        тело = {"data": гости(п, кто), "at": dt.datetime.now().isoformat(timespec="seconds")}
+        тело = {"data": (паспорта if что == "passports" else гости)(п, кто), "at": dt.datetime.now().isoformat(timespec="seconds")}
         json.dumps(тело, ensure_ascii=False)
     except (Плохо, сегмент.Отказ) as e:
         return 400, {"error": str(e)}
