@@ -223,6 +223,8 @@ class _Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         if self.path.rstrip("/") == "/mailings/v1/card":
             return self._карточка_рассылки()
+        if self.path.rstrip("/") == "/mailings/v1/groups":
+            return self._группы_рассылки()
         if self.path.rstrip("/") != "/webhook/zones":
             return self._ответ(404, {"error": "not found"})
 
@@ -270,12 +272,32 @@ class _Handler(BaseHTTPRequestHandler):
             return self._ответ(400, {"error": f"bad json: {e}"})
         try:
             import bot
-            ушло = рассылки_кнопки.показать(тело, bot.say)
+            ушло = рассылки_кнопки.показать(тело, bot.say, файл=bot.tg_файл, э=bot.э)
         except ValueError as e:
             return self._ответ(400, {"error": str(e)[:200]})
         except Exception as e:
             return self._ответ(500, {"error": str(e)[:200]})
         return self._ответ(200, {"ok": True, "ушло": ушло})
+
+    def _группы_рассылки(self):
+        """Состав групп после старта — для итога по KPI (согласование.py)."""
+        import рассылки_кнопки
+        import согласование
+        if not рассылки_кнопки.свой(self.headers.get("Authorization")):
+            return self._ответ(401, {"error": "bad token"})
+        try:
+            длина = int(self.headers.get("Content-Length") or 0)
+            if длина > 20 * 1024 * 1024:
+                return self._ответ(413, {"error": "слишком большое тело"})
+            тело = json.loads(self.rfile.read(длина) or b"{}")
+        except Exception as e:
+            return self._ответ(400, {"error": f"bad json: {e}"})
+        try:
+            return self._ответ(200, {"ok": True, **согласование.группы(тело)})
+        except согласование.Плохо as e:
+            return self._ответ(400, {"error": str(e)[:200]})
+        except Exception as e:
+            return self._ответ(500, {"error": str(e)[:200]})
 
     def log_message(self, *a):
         pass          # свой лог не нужен, события и так пишутся в файл

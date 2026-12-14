@@ -4,7 +4,7 @@
 кнопку. Ни одно денежное действие не должно пройти.
 """
 import sys, time; sys.path.insert(0,'.')
-import bot, access, cappi, jamshut, stoplist, kpi, promo, cost, настройки
+import bot, access, cappi, jamshut, stoplist, kpi, promo, cost, настройки, согласование, рассылки_кнопки
 from datetime import date, timedelta
 
 ответы=[]; bot.say=lambda c,t,**k: ответы.append(t); bot.tg=lambda m,**k:{"ok":True,"result":{}}
@@ -28,7 +28,9 @@ for модуль, атрибут in ((cappi.Syrve,"set_price"),(cappi.Syrve,"set
                         (promo,"добавить_спец"),(promo,"убрать_спец"),
                         # Дублирование тревоги в чат смены — настройка общая:
                         # нажатие одного человека меняет то, что читают все.
-                        (настройки,"переключить_чат")):
+                        (настройки,"переключить_чат"),
+                        # Решение по рассылке тратит деньги и пишет гостям.
+                        (рассылки_кнопки,"_post"),(согласование,"решено")):
     setattr(модуль, атрибут, запрет(f"{getattr(модуль,'__name__',модуль.__name__ if hasattr(модуль,'__name__') else модуль)}.{атрибут}"))
 _корр=kpi.корректировки
 kpi.корректировки=lambda *a, **k: (ПРОВАЛ.append("kpi.корректировки") or (_ for _ in ()).throw(AssertionError("ЗАПИСЬ"))) if len(a)>1 else _корр(*a, **k)
@@ -47,7 +49,10 @@ bot._confirm.update({
 КНОПКИ=["go:T1","gl:T2","gv:T1","gj:T2","ld:T2","dt:T1","бк:T3","тк:T4","нц:T5",
         "zy:17:30","zk:17","zo:17","нгв:on","нгв:off",
         "sr:zzz","sa:zzz","sy:zzz","sn:zzz","sx:03275",
-        "ar:1:админ","ax:1","ag:1:админ","bs:x:починен","нч:оплаты"]
+        "ar:1:админ","ax:1","ag:1:админ","bs:x:починен","нч:оплаты",
+        "ml:go:tTEST","ml:no:tTEST","ml:ок:tTEST","ml:st:ZIMA"]
+# Правка рассылки, будто написана, пока право ещё было.
+согласование.черновик=lambda *a: "правка"
 прошло=0
 for d in КНОПКИ:
     ответы.clear()
@@ -62,6 +67,10 @@ for d in КНОПКИ:
 # текстовые пути записи
 ТЕКСТЫ=["Лазарева 5/4","/secret Лазарева 5 4","/set 00585 99","/access 123 админ",
         "/special 03275","/fix Иванов +5","Д Соус Барбекю 36\nД Тофу 46\nД Гриби 30"]
+ответы.clear(); bot._await.clear(); bot._await[1]={"what":"мл_правка","токен":"tTEST"}
+bot.on_message({"chat":{"id":1},"from":{"id":1,"username":"t"},"text":"переделай всё"})
+if not any("админ или оператор" in о for о in ответы):
+    ПРОВАЛ.append("правка рассылки без права не получила отказа")
 for t in ТЕКСТЫ:
     ответы.clear(); bot._await.clear()
     try:
