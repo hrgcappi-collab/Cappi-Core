@@ -26,13 +26,17 @@
 """
 import argparse
 import datetime as dt
+import hashlib
+import hmac
 import http.client
+import os
+import secrets
 import sys
 import time
 from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor
 
-sys.path.insert(0, __import__("os").path.dirname(__file__) or ".")
+sys.path.insert(0, os.path.dirname(__file__) or ".")
 import cappi
 import kpi
 import report
@@ -46,6 +50,36 @@ import report
 
 class Отказ(ValueError):
     """Условие написано не так — говорим человеку, что исправить."""
+
+
+СОЛЬ = os.path.expanduser("~/.cappi/гость_соль")
+
+
+def _соль():
+    """Секрет псевдонимов. Создаётся один раз и больше не меняется: новая
+    соль — новые псевдонимы, и журнал рассылок перестанет узнавать гостей."""
+    if not os.path.exists(СОЛЬ):
+        черновик = f"{СОЛЬ}.{secrets.token_hex(4)}.tmp"
+        fd = os.open(черновик, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "wb") as f:
+            f.write(secrets.token_hex(32).encode())
+        try:
+            os.link(черновик, СОЛЬ)   # не затрёт соль, созданную соседним потоком
+        except FileExistsError:
+            pass
+        os.unlink(черновик)
+    with open(СОЛЬ, "rb") as f:
+        соль = f.read().strip()
+    if len(соль) < 32:
+        # Молча заменить нельзя: все прежние псевдонимы стали бы чужими.
+        raise RuntimeError(f"соль псевдонимов испорчена ({СОЛЬ}) — восстановить из бэкапа")
+    return соль
+
+
+def псевдоним(телефон):
+    """Постоянное имя гостя без номера: «p_» и 16 знаков HMAC от телефона.
+    Один номер — всегда один псевдоним; по псевдониму номер не восстановить."""
+    return "p_" + hmac.new(_соль(), телефон.encode(), hashlib.sha256).hexdigest()[:16]
 
 
 def диапазон(s):
@@ -198,7 +232,27 @@ def _с_бонусами(номера, минимум):
     return итог, len(молчат)
 
 
+def признаки(зз, сегодня):
+    """Что сервису рассылок нужно знать о госте для разбивки по слоям."""
+    сколько = Counter(next((и for и in БРЕНЧИ.values() if и in з["филиал"]), "")
+                      for з in зз)
+    филиал, раз = сколько.most_common(1)[0]
+    return {
+        "заказов": len(зз),
+        "давность": (сегодня - dt.date.fromisoformat(max(з["день"] for з in зз))).days,
+        # Как в отборе: только строгое большинство, иначе филиала нет.
+        "филиал": филиал if филиал and раз * 2 > len(зз) else None,
+        "чек": round(sum(з["сумма"] for з in зз) / len(зз)),
+    }
+
+
 def собрать(а):
+    номера, база, не_ответили = собрать_с_базой(а)
+    return номера, len(база), не_ответили
+
+
+def собрать_с_базой(а):
+    """Как собрать(), но отдаёт и всех гостей с их заказами."""
     сегодня = dt.date.today()
     заказов, дней = диапазон(а.orders), диапазон(а.days)
     филиал = None
@@ -224,7 +278,7 @@ def собрать(а):
     не_ответили = 0
     if а.bonus:
         номера, не_ответили = _с_бонусами(номера, а.bonus)
-    return номера, len(база), не_ответили
+    return номера, база, не_ответили
 
 
 def main(аргументы=None):

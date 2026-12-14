@@ -4,27 +4,33 @@
 #   bash deploy/api-keys.sh core        новый ключ к Джарвису
 #   bash deploy/api-keys.sh dzhamshut   новый ключ к Джамшуту
 #   bash deploy/api-keys.sh core stop   отключить ключ
+#   bash deploy/api-keys.sh segment     ключ сервиса рассылок к сегменту
+#                                       гостей (выдача.py) — он отдаёт телефоны,
+#                                       поэтому свой файл и своё имя
 #
 # Ключ попадает только в буфер обмена. На сервер уходит его отпечаток
 # (sha256): по нему ключ проверить можно, а восстановить нельзя. Новый
 # ключ отменяет прежний с тем же именем, перезапуск ботам не нужен.
 set -euo pipefail
+WHO=dmytro
+FILE=api_keys.json
+KIND=read
 case "${1:-}" in
   core)      DIR=cappi-core;  NAME="Джарвис" ;;
   dzhamshut) DIR=deliverybot; NAME="Джамшут" ;;
-  *) echo "Как запускать: bash deploy/api-keys.sh core | dzhamshut [stop]"; exit 1 ;;
+  segment)   DIR=cappi-core;  NAME="Джарвис (сегмент для рассылок)"
+             FILE=segment_keys.json; WHO=mailings; KIND=phones ;;
+  *) echo "Как запускать: bash deploy/api-keys.sh core | dzhamshut | segment [stop]"; exit 1 ;;
 esac
-WHO=dmytro
 HASH=-
 if [ "${2:-}" != stop ]; then
-  KEY="${1}_read_$(openssl rand -hex 24)"
+  KEY="${1}_${KIND}_$(openssl rand -hex 24)"
   HASH=$(printf %s "$KEY" | shasum -a 256 | cut -d' ' -f1)
 fi
 # Имя и отпечаток — не секрет, их можно передать в команде.
-ssh -o BatchMode=yes cappi-bot "cd ~/app/$DIR/data && python3 - $WHO $HASH" <<'P'
+ssh -o BatchMode=yes cappi-bot "cd ~/app/$DIR/data && python3 - $WHO $HASH $FILE" <<'P'
 import json, os, sys
-who, h = sys.argv[1:3]
-f = "api_keys.json"
+who, h, f = sys.argv[1:4]
 try:
     d = json.load(open(f))
 except FileNotFoundError:

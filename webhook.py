@@ -212,6 +212,12 @@ class _Handler(BaseHTTPRequestHandler):
             import апи
             return self._ответ(*апи.ответить(self.path,
                                              self.headers.get("Authorization", "")))
+        # Сегмент для сервиса рассылок: свой вход и свои ключи — это
+        # единственное место, где по сети уходят телефоны (см. выдача.py).
+        if self.path == "/segment/v1" or self.path.startswith(("/segment/v1/", "/segment/v1?")):
+            import выдача
+            return self._ответ(*выдача.ответить(self.path,
+                                                self.headers.get("Authorization", "")))
         self._ответ(404, {"error": "not found"})
 
     def do_POST(self):
