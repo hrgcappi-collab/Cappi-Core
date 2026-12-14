@@ -119,9 +119,13 @@ def паспорт(зз, сегодня, цены):
         if сс is not None and сс <= ПОТОЛОК_СС and в_продаже:
             любимое = {"название": имя, "артикул": код, "раз": раз}
             break
-    подарок = ({"название": любимое["название"], "артикул": любимое["артикул"], "своё": True}
-               if любимое else
-               {"название": ПОДАРОК[в][0], "артикул": ПОДАРОК[в][1], "своё": False})
+    if любимое:
+        подарок = {"название": любимое["название"], "артикул": любимое["артикул"], "своё": True}
+    else:
+        имя, арт = ПОДАРОК[в]
+        # Артикул подарка по вкусу — из продаж по названию, если не задан.
+        подарок = {"название": имя, "своё": False,
+                   "артикул": арт or цены.get("_имена", {}).get(_имя(имя))}
     часы = sorted(о["час"] for о in год if о["час"] is not None)
     if часы:
         мед = часы[len(часы) // 2]
@@ -161,7 +165,7 @@ def номера_сотрудников(s):
 def _цены(s, с, по):
     """Артикул → (себестоимость порции, продавалось ли за последние 30 дней)."""
     body = {"reportType": "SALES", "buildSummary": False,
-            "groupByRowFields": ["DishCode"],
+            "groupByRowFields": ["DishCode", "DishName"],
             "aggregateFields": ["DishAmountInt", "ProductCostBase.ProductCost"],
             "filters": {"OpenDate.Typed": {"filterType": "DateRange", "periodType": "CUSTOM",
                                            "from": с.isoformat(), "to": по.isoformat()},
@@ -173,7 +177,12 @@ def _цены(s, с, по):
         шт = r.get("DishAmountInt") or 0
         if шт:
             итог[r.get("DishCode")] = ((r.get("ProductCostBase.ProductCost") or 0) / шт, True)
+            итог.setdefault("_имена", {})[_имя(r.get("DishName"))] = r.get("DishCode")
     return итог
+
+
+def _имя(s):
+    return " ".join(str(s or "").lower().replace("’", "'").split())
 
 
 def собрать(а):
