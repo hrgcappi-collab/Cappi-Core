@@ -38,3 +38,5 @@ bugs_state.json
 __pycache__/
 *.pyc
 .DS_Store
+# Подключение Cappi Hub с ключом — только на этом Маке
+.mcp.json

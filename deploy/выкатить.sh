@@ -19,7 +19,8 @@ cd "$(dirname "$0")/.."
 # аналитиков, в том числе заказы с хешами клиентов) на сервер не нужны:
 # 06.12.2026 они уехали бы туда вместе с кодом — 70 МБ чужого боту.
 EXCL="--exclude .git --exclude __pycache__ --exclude menu.json --exclude *.log --exclude data
-      --exclude выгрузка --exclude аналитика --exclude .claude --exclude analytics_*"
+      --exclude выгрузка --exclude аналитика --exclude .claude --exclude analytics_*
+      --exclude .mcp.json"
 if [ "${1:-}" = "--check" ]; then
     # Ничего не меняет: что уедет и что сотрётся на сервере.
     rsync -azn --delete --itemize-changes $EXCL ./ cappi-bot:~/app/cappi-core/ | grep -v '^\.d'
