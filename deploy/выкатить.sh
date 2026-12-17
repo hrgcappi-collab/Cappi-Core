@@ -31,7 +31,7 @@ if pgrep -f "Cappi-Core/bot.py" >/dev/null 2>&1; then
     echo "локальный bot.py запущен — второй поллер поделит сообщения с сервером"; exit 1
 fi
 for t in tests/сеть.py tests/неделя_расписание.py tests/прогноз.py tests/чат_смены.py \
-         tests/приказ.py tests/таблица.py tests/права.py tests/рассылки.py tests/рассылки_кнопки.py tests/согласование.py tests/апи.py tests/выдача.py tests/непонятые.py \
+         tests/приказ.py tests/таблица.py tests/права.py tests/рассылки.py tests/рассылки_кнопки.py tests/паспорт.py tests/согласование.py tests/апи.py tests/выдача.py tests/непонятые.py \
          tests/отказы.py tests/данные.py selftest.py; do
     echo "== $t"; python3 "$t" >/tmp/выкатка.log 2>&1 || { tail -15 /tmp/выкатка.log; echo "❌ $t красный — не выкатываю"; exit 1; }
     tail -1 /tmp/выкатка.log
