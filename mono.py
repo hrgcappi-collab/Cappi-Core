@@ -678,11 +678,12 @@ def сводка(заголовок, строки, э=lambda s: s, с_датой
         скрыто += 1
 
 
-def описать(с, по, строки, э=lambda s: s):
-    """Сводка за день или период — HTML для Telegram."""
+def описать(с, по, строки, э=lambda s: s, запас=0):
+    """Сводка за день или период — HTML для Telegram. `запас` — сколько
+    экрана займёт то, что идёт под сводкой (блок Glovo)."""
     один = по - с == timedelta(days=1)
     период = f"{с:%d.%m}" if один else f"{с:%d.%m}–{по - timedelta(days=1):%d.%m}"
-    return сводка(f"💳 Онлайн-оплаты · {период}", строки, э, с_датой=not один)
+    return сводка(f"💳 Онлайн-оплаты · {период}", строки, э, с_датой=not один, запас=запас)
 
 
 def _когда(r):
@@ -1135,19 +1136,26 @@ def в_xlsx(строки, лист="Онлайн-оплаты"):
             (("f", f"SUBTOTAL(9,F2:F{последний})", round(sum(о["комиссия"] for о in деньги), 2)), 6)]
     итог += [("", 5)] * (len(_КОЛОНКИ) - len(итог))
     ряды.append(итог)
+    return собрать_xlsx(_КОЛОНКИ, ряды, последний, лист)
 
+
+def собрать_xlsx(колонки, ряды, последний, лист):
+    """Файл .xlsx из готовых рядов [(значение, стиль)]: шапка закреплена,
+    фильтр по строкам 1..последний. Общий для mono и Glovo."""
+    import io, zipfile
+    from xml.sax.saxutils import escape
     xml_рядов = "".join(
         f'<row r="{i}">' + "".join(_ячейка(f"{_буква(j)}{i}", v, s)
                                    for j, (v, s) in enumerate(ряд)) + "</row>"
         for i, ряд in enumerate(ряды, 1))
-    конец = _буква(len(_КОЛОНКИ) - 1)
+    конец = _буква(len(колонки) - 1)
     лист_xml = (
         '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
         '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
         '<sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" '
         'activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>'
         '<cols>' + "".join(f'<col min="{i}" max="{i}" width="{ш}" customWidth="1"/>'
-                           for i, (_, ш, _) in enumerate(_КОЛОНКИ, 1)) + '</cols>'
+                           for i, (_, ш, _) in enumerate(колонки, 1)) + '</cols>'
         f'<sheetData>{xml_рядов}</sheetData>'
         f'<autoFilter ref="A1:{конец}{последний}"/></worksheet>')
     имя = escape(лист[:31])
