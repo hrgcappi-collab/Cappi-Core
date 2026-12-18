@@ -19,6 +19,7 @@ import неделя
 import выученное
 import мозг
 import mono
+import глово
 import настройки
 import nomenclature
 import promo
@@ -2780,6 +2781,20 @@ def on_button(q):
         _печатает(chat)
         return экран(chat, d)
 
+    if act == "гф":                                   # безнал Glovo в Excel: день или месяц
+        м = _месяц_из(arg) if len(arg) == 7 else None
+        try:
+            д = None if м else date.fromisoformat(arg)
+        except ValueError:
+            д = None
+        if м and м <= date.today():
+            по = min((м + timedelta(days=32)).replace(day=1), date.today())
+            return cmd_глово_файл(chat, м, max(по, м + timedelta(days=1)),
+                                  f"{_ИМЯ_МЕСЯЦА[м.month]} {м.year}")
+        if д and д <= date.today():
+            return cmd_глово_файл(chat, д, д + timedelta(days=1), f"{д:%d.%m.%Y}")
+        return say(chat, "Кнопка устарела — открой экран заново.")
+
     if act in ("мм", "мф"):                           # онлайн-оплаты за месяц / файл
         м = _месяц_из(arg)
         if м is None or м > date.today():
@@ -3348,14 +3363,46 @@ def cmd_mono(chat, day=None):
         строки = mono.день(day)
     except mono.СлишкомСтаро as e:
         return say(chat, f"💳 {э(e)}", inline=_кнопки_оплат(day))
-    say(chat, mono.описать(day, day + timedelta(days=1), строки, э=э),
-        inline=_кнопки_оплат(day))
+    # Экран не длиннее предела (AC-10): сверка mono знает, сколько займёт
+    # Glovo под ней, и прячет ранние карточки сама.
+    гл = _блок_глово(day, day + timedelta(days=1), с_датой=False, карточек=3)
+    say(chat, mono.описать(day, day + timedelta(days=1), строки, э=э, запас=_длина(гл))
+        + гл, inline=_кнопки_оплат(day))
+
+
+def _длина(html_текст):
+    return len(re.sub(r"<[^>]+>", "", html_текст))
+
+
+def _блок_глово(с, по, с_датой, карточек):
+    """Безнал Glovo под онлайн-оплатами. Из OLAP — поэтому есть за любой
+    день, и сбой OLAP не должен ронять сверку mono над ним."""
+    try:
+        заказы, расхождения = глово.безнал(с, по)
+    except Exception:
+        traceback.print_exc()
+        return "\n\n🛵 <i>Glovo · безнал: Syrve не ответил, попробуй позже.</i>"
+    return "\n" + глово.блок(заказы, расхождения, э, с_датой=с_датой, карточек=карточек)
+
+
+def cmd_глово_файл(chat, с, по, имя):
+    if not access.можно(chat, "оплаты"):
+        return say(chat, "Нужен доступ к онлайн-оплатам.")
+    _печатает(chat)
+    заказы, расхождения = глово.безнал(с, по)
+    if not заказы and not расхождения:
+        return say(chat, f"Glovo · безнал: за {имя} заказов нет.")
+    tg_файл(chat, f"glovo-{с:%Y-%m-%d}.xlsx" if по - с == timedelta(days=1)
+            else f"glovo-{с:%Y-%m}.xlsx", глово.в_xlsx(заказы, расхождения),
+            f"Glovo · безнал, {имя}", тип=XLSX)
 
 
 def _кнопки_оплат(day):
     """Дни — как у всех экранов, и переход к месяцу этого дня."""
     return _период("моно", day) + [[{"text": "💳 За месяц",
-                                     "callback_data": f"мм:{day:%Y-%m}"}]]
+                                     "callback_data": f"мм:{day:%Y-%m}"}],
+                                   [{"text": "📎 Glovo · безнал — Excel",
+                                     "callback_data": f"гф:{day:%Y-%m-%d}"}]]
 
 
 # Карточек за месяц может быть много, а сообщение режется по строкам —
@@ -3381,7 +3428,8 @@ def _кнопки_месяца(м):
     ряд = [{"text": f"◀️ {_ИМЯ_МЕСЯЦА[пред.month]}", "callback_data": f"мм:{пред:%Y-%m}"}]
     if след <= date.today():
         ряд.append({"text": f"{_ИМЯ_МЕСЯЦА[след.month]} ▶️", "callback_data": f"мм:{след:%Y-%m}"})
-    return [ряд, [{"text": "📎 Excel за месяц", "callback_data": f"мф:{м:%Y-%m}"}]]
+    return [ряд, [{"text": "📎 Excel за месяц", "callback_data": f"мф:{м:%Y-%m}"}],
+            [{"text": "📎 Glovo · безнал — Excel", "callback_data": f"гф:{м:%Y-%m}"}]]
 
 
 def cmd_mono_месяц(chat, м=None):
@@ -3408,6 +3456,9 @@ def cmd_mono_месяц(chat, м=None):
         хвост = (f"\n<i>Нет в истории: {', '.join(f'{д:%d.%m}' for д in пропущены[:10])}"
                  + (f" и ещё {len(пропущены) - 10}" if len(пропущены) > 10 else "")
                  + ". Syrve Cloud помнит заказы неделю — эти дни уже не сверить.</i>")
+    # Glovo — из OLAP, ему история не нужна: месяц целиком, хоть прошлогодний.
+    конец = min((м + timedelta(days=32)).replace(day=1), date.today())
+    гл = _блок_глово(м, конец, с_датой=True, карточек=3) if конец > м else ""
     if not строки:
         out = [заголовок, "", "За этот месяц сохранённых сверок нет."]
     else:
@@ -3415,9 +3466,11 @@ def cmd_mono_месяц(chat, м=None):
         # нём знает и уберёт столько ранних карточек, сколько нужно.
         out = [mono.сводка(заголовок, строки, э, с_датой=True,
                            карточек=КАРТОЧЕК_ЗА_МЕСЯЦ,
-                           запас=len(re.sub(r"<[^>]+>", "", хвост)) + 1)]
+                           запас=_длина(хвост) + 1 + _длина(гл))]
     if хвост:
         out.append(хвост)
+    if гл:
+        out.append(гл)
     say(chat, "\n".join(out), inline=_кнопки_месяца(м))
 
 
@@ -6291,7 +6344,7 @@ def _только_оплаты(u, chat):
         return False
     if q:
         act, _, arg = (q.get("data") or "").partition(":")
-        if act in ("мм", "мф") or (act in ("пр", "пк") and arg.startswith("моно:")):
+        if act in ("мм", "мф", "гф") or (act in ("пр", "пк") and arg.startswith("моно:")):
             on_button(q)
         else:
             say(chat, "Тебе открыты только онлайн-оплаты.")
