@@ -81,10 +81,63 @@ def _get(url, headers=None, timeout=60):
             raise ВнешнийСбой(_сервис(url), str(getattr(e, "reason", e))[:80]) from None
 
 
+СЛЕД = os.path.expanduser("~/.cappi/интеграции.jsonl")
+СЛЕД_СТРОК = 5000
+_след_замок = threading.Lock()
+
+
+def след(сервис, что, **поля):
+    """Строка в журнал интеграций: что спросили и что вернулось.
+
+    По спору «почему в отчёте такая цифра» до этого нельзя было
+    восстановить, что именно ушло в Syrve: журнал был только у цен.
+    Пишем не тело, а суть — отчёт, разрез, период, число строк, время.
+    Ключ сессии из адреса не пишем никогда.
+    """
+    запись = {"когда": time.strftime("%Y-%m-%d %H:%M:%S"), "сервис": сервис,
+              "что": что, **поля}
+    try:
+        with _след_замок:
+            with open(СЛЕД, "a") as f:
+                f.write(json.dumps(запись, ensure_ascii=False) + "\n")
+            # Без предела файл рос бы вечно; хвост в пять тысяч строк —
+            # это около двух недель.
+            if os.path.getsize(СЛЕД) > 1_500_000:
+                строки = open(СЛЕД).read().splitlines()[-СЛЕД_СТРОК:]
+                записать_текст(СЛЕД, "\n".join(строки) + "\n")
+    except Exception:
+        pass
+
+
+def записать_текст(путь, текст):
+    tmp = путь + ".tmp"
+    with open(tmp, "w") as f:
+        f.write(текст)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(tmp, путь)
+
+
+def _суть(url, body):
+    """Что за запрос, без ключа: путь и главное из тела."""
+    путь = url.split("/resto/api/")[-1].split("?")[0] if "/resto/api/" in url else _сервис(url)
+    if isinstance(body, dict) and body.get("reportType"):
+        ф = body.get("filters") or {}
+        период = ф.get("OpenDate.Typed") or ф.get("DateTime.Typed") or {}
+        return {"что": f"olap {body['reportType']}",
+                "разрез": body.get("groupByRowFields"),
+                "считать": body.get("aggregateFields"),
+                "период": f"{период.get('from', '')}..{период.get('to', '')}"}
+    if isinstance(body, dict) and "items" in body:
+        return {"что": путь, "строк": len(body.get("items") or [])}
+    return {"что": путь}
+
+
 def _post(url, body, headers=None, timeout=60, попытка=0):
     req = urllib.request.Request(
         url, data=json.dumps(body).encode(),
         headers={"Content-Type": "application/json", **UA, **(headers or {})})
+    начало = time.time()
     try:
         with _OPENER.open(req, timeout=timeout) as r:
             тело = r.read()
@@ -99,8 +152,15 @@ def _post(url, body, headers=None, timeout=60, попытка=0):
                               f"ответ не JSON: {тело[:80].decode('utf-8', 'replace')}") from None
         if not isinstance(r, (dict, list)):
             raise ВнешнийСбой(_сервис(url), f"ответ не объект: {str(r)[:60]}")
+        суть = _суть(url, body)
+        строк = (len(r.get("data") or []) if isinstance(r, dict) and "data" in r
+                 else len(r) if isinstance(r, list) else None)
+        след(_сервис(url), суть.pop("что"), **суть, строк_ответа=строк,
+             мс=int((time.time() - начало) * 1000))
         return r
     except urllib.error.HTTPError as e:
+        след(_сервис(url), _суть(url, body).get("что"), ошибка=f"HTTP {e.code}",
+             мс=int((time.time() - начало) * 1000))
         if e.code == 429 and попытка < ПОВТОРОВ_ПРИ_429:
             _подождать(попытка)
             return _post(url, body, headers, timeout, попытка + 1)
@@ -108,6 +168,19 @@ def _post(url, body, headers=None, timeout=60, попытка=0):
         # «409 Conflict», по которому невозможно понять, что не так.
         detail = e.read().decode("utf-8", "replace")[:300].strip()
         raise RuntimeError(f"HTTP {e.code}: {detail or e.reason}") from None
+    except (urllib.error.URLError, TimeoutError, OSError) as e:
+        # `_get` так делает с самого начала, а `_post` — нет, и перекос
+        # был в худшую сторону: POST'ами идут отчёты OLAP, номенклатура
+        # Cloud, доставки и приказ о цене. Таймаут чтения поднимает
+        # socket.timeout — это не HTTPError, он уходил наружу сырым, и
+        # человек видел «Сломалось» вместо «сервис не отвечает». На
+        # приказе это ещё и не говорит, прошёл он или нет.
+        # HTTPError — подкласс URLError, поэтому его ветка обязана
+        # остаться выше этой.
+        причина = str(getattr(e, "reason", e))[:80]
+        след(_сервис(url), _суть(url, body).get("что"), ошибка=причина,
+             мс=int((time.time() - начало) * 1000))
+        raise ВнешнийСбой(_сервис(url), причина) from None
 
 
 # Меню украинское, ищут часто по-русски: «Филадельфия» vs «Філадельфія».
@@ -166,6 +239,31 @@ def форма(значение, ожидание, сервис):
         raise ВнешнийСбой(сервис, f"ожидали {ожидание.__name__}, "
                                   f"пришло {type(значение).__name__}")
     return значение
+
+
+_ЗАМКИ_ФАЙЛОВ = {}
+_ЗАМКИ_ФАЙЛОВ_LOCK = threading.Lock()
+
+
+def записать_json(путь, данные):
+    """Состояние на диск — целиком или никак.
+
+    `json.dump(d, open(p, "w"))` усекает файл до того, как что-то записано:
+    падение, `docker stop` или вторая нить в этот момент оставляют пустой
+    файл. 11.09.2026 так пропал файл состояния, восстанавливали из
+    транскрипта. Пишем во временный рядом, `fsync`, `os.replace` — и под
+    замком на путь: процесс восьмипоточный, а план и KPI правят из чата.
+    """
+    with _ЗАМКИ_ФАЙЛОВ_LOCK:
+        замок = _ЗАМКИ_ФАЙЛОВ.setdefault(путь, threading.Lock())
+    with замок:
+        os.makedirs(os.path.dirname(путь) or ".", exist_ok=True)
+        tmp = путь + ".tmp"
+        with open(tmp, "w") as f:
+            json.dump(данные, f, ensure_ascii=False, indent=1)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, путь)
 
 
 class ТехкартаЗакрыта(RuntimeError):
@@ -244,8 +342,12 @@ class Syrve:
     def __init__(self, host=None, login=None, password=None):
         c = cfg()
         self.host = (host or c.get("SYRVE_TP_URL") or "https://cappi.syrve.online").rstrip("/")
-        self.login = login or c.get("SYRVE_TP_LOGIN", "BragaD")
+        self.login = login or c.get("SYRVE_TP_LOGIN", "")
         self.password = password or c.get("SYRVE_TP_PASSWORD", "")
+        # Личный логин умолчанием прятал пустой конфиг: без переменной бот
+        # ходил бы под учёткой сотрудника. Нет логина — нет сессии.
+        if not self.login or not self.password:
+            raise ВнешнийСбой("Syrve", "не заданы SYRVE_TP_LOGIN/SYRVE_TP_PASSWORD")
         self.key = None
 
     def __enter__(self):
@@ -526,7 +628,26 @@ def site_menu(city=SITE_CITY):
     return json.loads(_get(SITE_MENU_URL.format(city=city), timeout=90))
 
 
+_ВИТРИНЫ_КЭШ = {}
+ВИТРИНЫ_ЖИВУТ = 20 * 60      # сайт выгружается раз в 20 минут — чаще смотреть незачем
+
+
+def _из_кэша(ключ, взять):
+    """Цены витрин на 20 минут в памяти: экран «сайт и glovo» ходил за
+    ними 21 секунду при каждом нажатии, а сверка — ещё раз в сутки."""
+    з = _ВИТРИНЫ_КЭШ.get(ключ)
+    if з and time.time() - з[0] < ВИТРИНЫ_ЖИВУТ:
+        return з[1]
+    данные = взять()
+    _ВИТРИНЫ_КЭШ[ключ] = (time.time(), данные)
+    return данные
+
+
 def site_prices(city=SITE_CITY):
+    return _из_кэша(("сайт", city), lambda: _site_prices(city))
+
+
+def _site_prices(city=SITE_CITY):
     """{guid: {name, price, cross}} — сверка по guid, без угадывания по названию.
 
     `cross` — перечёркнутая «старая цена» для бейджа скидки; 0 значит скидки нет.
@@ -548,6 +669,10 @@ def site_prices(city=SITE_CITY):
 
 
 def glovo_prices():
+    return _из_кэша("glovo", _glovo_prices)
+
+
+def _glovo_prices():
     """Цены Glovo с карточек витрины.
 
     У позиции со скидкой на карточке две цены: сначала зачёркнутая старая,

@@ -29,6 +29,7 @@
 временем это один факт, а не два.
 """
 import hashlib
+import hmac
 import json
 import os
 import threading
@@ -205,15 +206,31 @@ class _Handler(BaseHTTPRequestHandler):
         # Отправителю нужен способ убедиться, что приёмник жив.
         if self.path in ("/health", "/webhook/zones/health"):
             return self._ответ(200, {"ok": True, "service": "cappi-core"})
+        # API только на чтение — тем же портом. Импорт здесь: апи тянет
+        # отчёты, а приёмнику событий они не нужны.
+        if self.path == "/api/v1" or self.path.startswith(("/api/v1/", "/api/v1?")):
+            import апи
+            return self._ответ(*апи.ответить(self.path,
+                                             self.headers.get("Authorization", "")))
+        # Сегмент для сервиса рассылок: свой вход и свои ключи — это
+        # единственное место, где по сети уходят телефоны (см. выдача.py).
+        if self.path == "/segment/v1" or self.path.startswith(("/segment/v1/", "/segment/v1?")):
+            import выдача
+            return self._ответ(*выдача.ответить(self.path,
+                                                self.headers.get("Authorization", "")))
         self._ответ(404, {"error": "not found"})
 
     def do_POST(self):
+        if self.path.rstrip("/") == "/mailings/v1/card":
+            return self._карточка_рассылки()
+        if self.path.rstrip("/") == "/mailings/v1/groups":
+            return self._группы_рассылки()
         if self.path.rstrip("/") != "/webhook/zones":
             return self._ответ(404, {"error": "not found"})
 
         токен = (cappi.cfg().get("CORE_WEBHOOK_TOKEN") or "").strip()
         дано = self.headers.get("Authorization", "").removeprefix("Bearer ").strip()
-        if not токен or дано != токен:
+        if not токен or not hmac.compare_digest(дано, токен):
             # 401 — повтор не поможет, пока не поправят токен.
             return self._ответ(401, {"error": "bad token"})
 
@@ -242,6 +259,45 @@ class _Handler(BaseHTTPRequestHandler):
                     уведомить(payload)
                 except Exception:
                     pass
+
+    def _карточка_рассылки(self):
+        """Сервис рассылок просит показать карточку с кнопками
+        (рассылки_кнопки.py). Ключ — MAILINGS_JARVIS_KEY."""
+        import рассылки_кнопки
+        if not рассылки_кнопки.свой(self.headers.get("Authorization")):
+            return self._ответ(401, {"error": "bad token"})
+        try:
+            тело = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
+        except Exception as e:
+            return self._ответ(400, {"error": f"bad json: {e}"})
+        try:
+            import bot
+            ушло = рассылки_кнопки.показать(тело, bot.say, файл=bot.tg_файл, э=bot.э)
+        except ValueError as e:
+            return self._ответ(400, {"error": str(e)[:200]})
+        except Exception as e:
+            return self._ответ(500, {"error": str(e)[:200]})
+        return self._ответ(200, {"ok": True, "ушло": ушло})
+
+    def _группы_рассылки(self):
+        """Состав групп после старта — для итога по KPI (согласование.py)."""
+        import рассылки_кнопки
+        import согласование
+        if not рассылки_кнопки.свой(self.headers.get("Authorization")):
+            return self._ответ(401, {"error": "bad token"})
+        try:
+            длина = int(self.headers.get("Content-Length") or 0)
+            if длина > 20 * 1024 * 1024:
+                return self._ответ(413, {"error": "слишком большое тело"})
+            тело = json.loads(self.rfile.read(длина) or b"{}")
+        except Exception as e:
+            return self._ответ(400, {"error": f"bad json: {e}"})
+        try:
+            return self._ответ(200, {"ok": True, **согласование.группы(тело)})
+        except согласование.Плохо as e:
+            return self._ответ(400, {"error": str(e)[:200]})
+        except Exception as e:
+            return self._ответ(500, {"error": str(e)[:200]})
 
     def log_message(self, *a):
         pass          # свой лог не нужен, события и так пишутся в файл
